@@ -92,20 +92,20 @@ def setup_env(ds_name, metric_name, net_id, train_mode, is_hec, ds_perc,isFnT):
 
     # define the optimizer
     # optimizer = Adam(model.parameters(),lr=0.1,weight_decay=1e-5)# for all others except birds Alex S*+R
-    # scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1, verbose=True)
+    # scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1)
     # for  birds Alex S*+R
     ##scheduler = ExponentialLR(optimizer, gamma=0.95)
 
     if ds_name == "car_accidents" and net_id == 0:
         optimizer = optim.SGD(model.parameters(), lr=0.01, momentum=0.9)
-        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1, verbose=True)
+        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1)
     elif ds_name == "car_accidents" and net_id == 1:
         optimizer = optim.SGD(model.parameters(), lr=0.001)
-        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1, verbose=True)
+        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1)
     else:
     # Before 2024 May
         optimizer = SGD(model.parameters(), lr=0.001, momentum=0.9, weight_decay=1e-5)
-        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1, verbose=True)
+        scheduler = ReduceLROnPlateau(optimizer, mode='min', patience=5, factor=0.1)
 
 
     # define our execution device
@@ -146,7 +146,7 @@ def save_model(model,model_path, epoch):
 #     accuracy = 100 * correct // total
 #     return accuracy
 
-def valid_accuracy(model,val_loader,device):
+def valid_accuracy(model,val_loader,device, losses=None):
     model.eval()
 
     total = 0.0
@@ -160,6 +160,8 @@ def valid_accuracy(model,val_loader,device):
 
             # run the model on the test set to predict labels
             outputs = model(images)
+            if losses is not None:
+                losses.append(nn.functional.cross_entropy(outputs, labels, reduction="sum").item())
             _, predicted = torch.max(outputs, 1)
             total += labels.size(0)
             correct += (predicted == labels).sum().item()
@@ -419,7 +421,46 @@ class UCBLoaderSelector:
         self.loader_rewards[loader_index] += reward
         self.total_counts += 1
 
-def train(num_epochs, ds_name, metric_name, net_id, train_mode, is_hec, model_path2save, ds_perc, isFnT, patience=3, ucb_c=2):
+def statistics(selector):
+    counts = selector.loader_counts
+    denom = counts + 1e-5
+    mean = selector.loader_rewards / denom
+    bonus = selector.c * np.sqrt(np.log(max(1., counts.sum())) / denom)
+    return dict(count=counts.tolist(), feedback=selector.loader_rewards.tolist(),
+                mean=mean.tolist(), bonus=bonus.tolist(), score=(mean + bonus).tolist())
+
+
+class DiscountedUCB(UCBLoaderSelector):
+    def __init__(self, num_loaders, c, gamma):
+        if not 0 < gamma <= 1 or num_loaders < 1:
+            raise ValueError("Require arms and 0 < gamma <= 1")
+        super().__init__(num_loaders, c)
+        self.gamma = gamma
+
+    def update_rewards(self, loader_index, reward):
+        self.loader_counts *= self.gamma
+        self.loader_rewards *= self.gamma
+        super().update_rewards(loader_index, reward)
+
+    def select_loader(self):
+        if self.total_counts < self.num_loaders:
+            return self.total_counts
+        unseen = np.flatnonzero(self.loader_counts < 1e-12)
+        if unseen.size:
+            return int(unseen[0])
+        return int(np.argmax(statistics(self)["score"]))
+
+
+def make_selector(size, strategy, gamma, c=2):
+    if strategy == "ucb" and gamma == 1:
+        return UCBLoaderSelector(size, c)
+    if strategy == "discounted_ucb":
+        return DiscountedUCB(size, c, gamma)
+    raise ValueError("Use ucb with gamma=1 or discounted_ucb")
+
+
+def train(num_epochs, ds_name, metric_name, net_id, train_mode, is_hec, model_path2save, ds_perc, isFnT, patience=3, ucb_c=2,
+          bandit_strategy="ucb", discount_factor=1., log=None):
     model, device, optimizer, loss_fn, train_loaders, val_loader, test_loader, scheduler = setup_env(ds_name, metric_name, net_id, train_mode, is_hec, ds_perc, isFnT)
 
     best_accuracy = -1.0
@@ -428,11 +469,12 @@ def train(num_epochs, ds_name, metric_name, net_id, train_mode, is_hec, model_pa
     accuracy_val = []
     model.to(device)
 
-    ucb_selector = UCBLoaderSelector(num_loaders=len(train_loaders), c=ucb_c)
+    ucb_selector = make_selector(len(train_loaders), bandit_strategy, discount_factor, ucb_c)
     epochs_no_improve = 0
 
     for epoch in range(num_epochs):
         running_loss = 0.0
+        correct = total = 0
         loader_index = ucb_selector.select_loader()
         train_loader = train_loaders[loader_index]
         print(f"loader {loader_index} is selected!")
@@ -446,12 +488,16 @@ def train(num_epochs, ds_name, metric_name, net_id, train_mode, is_hec, model_pa
             loss.backward()
             optimizer.step()
             running_loss += loss.item()
+            if log:
+                correct += (outputs.detach().argmax(1) == labels).sum().item()
+                total += len(labels)
 
         losses.append(running_loss)
         print('-------------------------------------------')
         print(f'Epoch {epoch + 1}, train loss: {running_loss:.3f}')
 
-        accuracy = valid_accuracy(model, val_loader, device)
+        validation_losses = []
+        accuracy = valid_accuracy(model, val_loader, device, validation_losses if log else None)
         accuracy_val.append(accuracy)
         print(f'The validation accuracy on the valid set (real) is {accuracy} %')
 
@@ -465,10 +511,18 @@ def train(num_epochs, ds_name, metric_name, net_id, train_mode, is_hec, model_pa
         else:
             epochs_no_improve += 1
 
-        if epochs_no_improve >= patience:
+        triggered = epochs_no_improve >= patience
+        if triggered:
             best_loader_index = ucb_selector.select_loader()
             epochs_no_improve = 0
             print(f'No improvement for {patience} epochs. Switching to data loader {best_loader_index}.')
+
+        if log:
+            log(dict(epoch=epoch + 1, arm=int(loader_index), patience=epochs_no_improve,
+                     triggered=triggered, train_accuracy=100 * correct / total,
+                     train_loss=running_loss / len(train_loader), validation=accuracy,
+                     validation_loss=sum(validation_losses) / len(val_loader.dataset),
+                     **statistics(ucb_selector)))
 
     return model, best_model, best_accuracy, test_loader, losses, accuracy_val
 

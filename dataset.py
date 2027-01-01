@@ -276,7 +276,7 @@ def get_top_n_paths_per_class(basePath_hec, basePath_pc, scores_temp, metric_typ
 
     # Group paths by class
     for path, metrics in scores_temp.items():
-        class_id = path.split('/')[-2]  # Assuming the class ID is in the second-to-last part of the path
+        class_id = path.replace('\\', "/").split("/")[-2]  # Assuming the class ID is in the second-to-last part of the path
 
         if is_hec:  # for HEC
             path = basePath_hec + path.replace(basePath_pc, "")
@@ -313,7 +313,16 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
     basePath_pc = "/home/kerim/DataSets/sd2_datasets/"
     basePath_hec = "/storage/hpc/01/kerim/GANsPaper/sd2_datasets/"
 
-    if is_hec:
+    root = os.getenv("SYNARA_DATA")
+    if root:
+        synth = os.path.join(root, "sd2_datasets", ds_name)
+        cars_synth = ImageFolder(synth, transform=trans_train)
+        cars_real_tr_val = ImageFolder(os.path.join(root, ds_name, "train"), transform=trans_val_test)
+        cars_real_test = ImageFolder(os.path.join(root, ds_name, "test"), transform=trans_val_test)
+        score_path = os.path.join(root, "usability_scores", "scores_" + ds_name)
+        if not cars_synth.class_to_idx == cars_real_tr_val.class_to_idx == cars_real_test.class_to_idx:
+            raise ValueError("Inconsistent classes")
+    elif is_hec:
         cars_synth = ImageFolder(root='/storage/hpc/01/kerim/GANsPaper/sd2_datasets/{}'.format(ds_name), transform=trans_train)
         cars_real_tr_val = ImageFolder(root='/storage/hpc/01/kerim/GANsPaper/{}/train'.format(ds_name), transform=trans_val_test)
         cars_real_test = ImageFolder(root='/storage/hpc/01/kerim/GANsPaper/{}/test'.format(ds_name), transform=trans_val_test)
@@ -328,6 +337,15 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
 
     with open(score_path, "rb") as fp:  # Unpickling
         scores_temp = pickle.load(fp)
+
+    if root:
+        local = {os.path.join(synth, *key.replace('\\', "/").split("/")[-2:]): value
+                 for key, value in scores_temp.items()}
+        if len(local) != len(scores_temp) or set(local) != {x for x, _ in cars_synth.imgs}:
+            raise ValueError("Require one score per class/file")
+        if len(cars_synth.classes) != n_classes:
+            raise ValueError("Unexpected class count")
+        scores_temp = local
 
     # just for our method as we removed some synthetic examples
     n_train_r = int(len(cars_real_tr_val))
@@ -350,6 +368,9 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
                 nsample_per_class = (len(cars_synth) // (10 * 2 * len(metrics_list)))
             elif ds_name == "car_accidents":
                 nsample_per_class = (len(cars_synth) // (2 * 2 * len(metrics_list)))
+            if root and (nsample_per_class < 1 or
+                         any(not np.isfinite(row[metric]) for row in scores_temp.values())):
+                raise ValueError("Empty quota or nonfinite metric")
             top_paths.append(get_top_n_paths_per_class(basePath_hec, basePath_pc, scores_temp, metric, is_hec,nsample_per_class))#//4
             print(f"I am training using our metrics on a total of {len(top_paths[0])} X {len(metrics_list)}")
     else:
@@ -372,10 +393,10 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
 
         # train_loader.append(DataLoader(ConcatDataset([filtered_synth_train_ds, cars_real_train]),  batch_size=batch_size,
         #                       shuffle=True,  num_workers=16))
-        train_loader.append(DataLoader(filtered_synth_train_ds,  batch_size=batch_size,  shuffle=True,  num_workers=16))
+        train_loader.append(DataLoader(filtered_synth_train_ds,  batch_size=batch_size,  shuffle=True,  num_workers=0 if root else 16))
 
-    val_loader = DataLoader(cars_real_val,  batch_size=batch_size, shuffle=True, num_workers=16)
-    test_loader = DataLoader(cars_real_test, batch_size=batch_size, shuffle=True, num_workers=16)
+    val_loader = DataLoader(cars_real_val,  batch_size=batch_size, shuffle=True, num_workers=0 if root else 16)
+    test_loader = DataLoader(cars_real_test, batch_size=batch_size, shuffle=True, num_workers=0 if root else 16)
 
     return train_loader, val_loader, test_loader
 
