@@ -152,7 +152,30 @@ def analyse(tier, runs):
         figure(tier+field, tier.title()+" individual seeds and means (black bars).")
 
 
-def main(root):
+def sensitivity(data):
+    groups = {}
+    for m, rows in data:
+        if m["tier"] != "simulation" or len(rows) != 100:
+            raise ValueError("Expected 100-epoch simulation")
+        key = "UCB" if m["method"] == "ucb" else "D " + str(float(m["gamma"]))
+        group = groups.setdefault((m["noise"], key), {})
+        if m["seed"] in group:
+            raise ValueError("Duplicate simulation")
+        group[m["seed"]] = 100*np.mean([r["optimal"] for r in rows[50:]])
+    results = []
+    for k in ["UCB","D 0.8","D 0.9","D 0.95","D 0.99","D 1.0"]:
+        row = [k]
+        for sd in (0,4,8):
+            values = groups[sd,k]
+            if set(values) != set(range(1,21)) or groups[sd,"UCB"] != groups[sd,"D 1.0"]:
+                raise ValueError("Check seed pairs and equivalence")
+            row.append(summary(list(values.values())))
+        results.append(row)
+    table("noise", r"Post-change optimal choices (\%) by Gaussian noise SD, seeds 1 to 20. "
+          "Zero noise repeats a deterministic trace.", ["Policy","SD 0","SD 4","SD 8"],results)
+
+
+def main(root, extra=()):
     for path in (figures,tables):
         path.mkdir(parents=True, exist_ok=True)
     data = list(read(root))
@@ -180,8 +203,10 @@ def main(root):
             analyse(tier,runs)
         else:
             contents.append(tier.title()+" results pending.\\par")
+    if extra:
+        sensitivity(data + [pair for path in extra for pair in read(path)])
     (out/"results.tex").write_text("\n".join(contents))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1] if len(sys.argv)>1 else "runs"))
+    main(Path(sys.argv[1] if len(sys.argv)>1 else "runs"), list(map(Path,sys.argv[2:])))
