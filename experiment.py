@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--noise", type=float, default=4.)
     parser.add_argument("--grid", action="store_true")
     parser.add_argument("--data-version")
+    parser.add_argument("--output", type=Path, default=Path("runs"))
     args = parser.parse_args()
     sim = args.tier == "simulation"
     epochs = args.epochs if args.epochs is not None else (100 if sim else 20)
@@ -108,7 +109,7 @@ def main():
     for seed in args.seeds:
         for method, gamma in methods if args.grid else [(args.method, args.gamma)]:
             run(dict(tier=args.tier, seed=seed, epochs=epochs, method=method, gamma=gamma,
-                     noise=args.noise if sim else None, data_version=args.data_version))
+                     noise=args.noise if sim else None, data_version=args.data_version), args.output)
 
 
 if __name__ == "__main__":
