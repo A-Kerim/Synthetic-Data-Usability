@@ -343,6 +343,8 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
                  for key, value in scores_temp.items()}
         if len(local) != len(scores_temp) or set(local) != {x for x, _ in cars_synth.imgs}:
             raise ValueError("Require one score per class/file")
+        if len(cars_synth.classes) != n_classes:
+            raise ValueError("Unexpected class count")
         scores_temp = local
 
     # just for our method as we removed some synthetic examples
@@ -366,6 +368,9 @@ def train_syntheticAst_real(ds_name, metric_name, batch_size,trans_train,trans_v
                 nsample_per_class = (len(cars_synth) // (10 * 2 * len(metrics_list)))
             elif ds_name == "car_accidents":
                 nsample_per_class = (len(cars_synth) // (2 * 2 * len(metrics_list)))
+            if root and (nsample_per_class < 1 or
+                         any(not np.isfinite(row[metric]) for row in scores_temp.values())):
+                raise ValueError("Empty quota or nonfinite metric")
             top_paths.append(get_top_n_paths_per_class(basePath_hec, basePath_pc, scores_temp, metric, is_hec,nsample_per_class))#//4
             print(f"I am training using our metrics on a total of {len(top_paths[0])} X {len(metrics_list)}")
     else:

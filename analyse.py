@@ -57,7 +57,7 @@ def analyse(tier, runs):
     groups = {}
     records = []
     for m, rows in runs:
-        key = "UCB" if m["method"]=="ucb" else f'D {m["gamma"]:.2f}'
+        key = "UCB" if m["method"]=="ucb" else "D " + str(float(m["gamma"]))
         group = groups.setdefault(key, {})
         if m["seed"] in group or len(rows) != m["epochs"]:
             raise ValueError("Duplicate seed or incomplete trace")
@@ -88,9 +88,10 @@ def analyse(tier, runs):
         return np.array([m[field] for m in records if m["policy"]==k])
     def traces(k, field):
         return np.array([[row[field] for row in groups[k][s]] for s in seeds])
-    if "D 1.00" in keys:
+    if "D 1.0" in keys:
         for field in ("arm","count","feedback","score","reward" if sim else "validation"):
-            np.testing.assert_array_equal(traces("UCB",field), traces("D 1.00",field))
+            np.testing.assert_array_equal(traces("UCB",field), traces("D 1.0",field))
+        np.testing.assert_array_equal(values("UCB",metric), values("D 1.0",metric))
     config = records[0]
     setup = f'{len(seeds)} paired seeds, {config["epochs"]} epochs'
     setup += f', noise SD {config["noise"]}' if sim else ', Car AlexNet, batch 8'
@@ -129,7 +130,13 @@ def analyse(tier, runs):
     for field in ("arm","count","mean","score","bonus"):
         fig, axes = plt.subplots(len(keys),1,figsize=(7,1.25*len(keys)+.6),squeeze=False,sharex=True)
         for ax,k in zip(axes[:,0],keys):
-            ax.plot(x,traces(k,field)[0],lw=1.1,drawstyle="steps-post")
+            series = traces(k,field)[0]
+            if series.ndim == 2:
+                ax.set_prop_cycle(color=plt.get_cmap("tab20")(np.arange(series.shape[1])))
+            lines = ax.plot(x,series,lw=1.1,drawstyle="steps-post")
+            if k == keys[-1] and series.ndim == 2:
+                ax.legend(lines, list(map(str,range(len(lines)))), ncol=len(lines),
+                          loc="upper center", bbox_to_anchor=(.5,-.65), fontsize=7)
             ax.set_ylabel(k,rotation=0,labelpad=24)
         ax.set_xlabel("Epoch")
         axes[0,0].set_title("Selected arm" if field=="arm" else f"Post-update {field} by arm")

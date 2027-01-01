@@ -1,0 +1,11 @@
+The released implementation chooses an arm before each epoch, initially visiting each in order. Algorithm 2 in the preprint \cite{kerim} instead describes a random start and patience-gated reassignment. I preserve the release's diagnostic patience check for both policies.
+After training on arm $A_t$, let $r_t$ be floored real validation accuracy in percent and $I_{it}$ indicate $A_t=i$. Starting from zero, for $0<\gamma\leq1$,
+\begin{equation}
+ N_{it}=\gamma N_{i,t-1}+I_{it},\qquad S_{it}=\gamma S_{i,t-1}+I_{it}r_t.
+\end{equation}
+With $d_i=N_{it}+10^{-5}$ the next choice maximizes
+\begin{equation}
+ S_{it}/d_i+2\sqrt{\log(\max(1,\sum_j N_{jt}))/d_i}.
+\end{equation}
+Counts below $10^{-12}$ receive priority after initialization. Ties favor the first index. The release's exploration scale and denominator offset are retained.
+The two-arm simulation exchanges means 70 and 65 halfway through each run. Independent Gaussian perturbations are rounded with the means and clipped to $[0,100]$. Paired policies see the same potential outcomes. The planned image experiment fixes the real split, synthetic rankings, pretrained AlexNet initialization, optimizer and epoch budget within each seed. Validation selects the checkpoint and pilot discount. The primary endpoint is paired held-out accuracy difference in percentage points.

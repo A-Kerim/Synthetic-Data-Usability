@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 import torch
 
+import analyse
 import experiment
 import train
 
@@ -105,7 +106,19 @@ class Research(unittest.TestCase):
             target = Path(tmp)/"usability_scores/scores_car_accidents"
             target.parent.mkdir()
             target.write_bytes(pickle.dumps(scores))
-            rows = []
-            torch.manual_seed(42)
-            train.train(1, "car_accidents", "Ours", 0, 5, False, "", 1., True, log=rows.append)
-            self.assertEqual(len(rows[0]["count"]), 11)
+            root = Path(tmp)/"runs"
+            config = dict(epochs=1, seed=42, data_version="fixture", noise=None)
+            with patch("test.test", side_effect=AssertionError("pilot accessed test")):
+                experiment.run(dict(config, tier="pilot", method="ucb", gamma=1.), root)
+            for method in ("ucb", "discounted_ucb"):
+                experiment.run(dict(config, tier="final", method=method, gamma=1.), root)
+            runs = list(analyse.read(root))
+            self.assertEqual(len(runs), 3)
+            for meta, rows in runs:
+                self.assertEqual(len(rows[0]["count"]), 11)
+                self.assertEqual("test" in meta, meta["tier"] == "final")
+            final = [(m,r) for m,r in runs if m["tier"]=="final"]
+            self.assertEqual(final[0][0]["test"], final[1][0]["test"])
+            with patch("analyse.out", root), patch("analyse.tables", root), patch("analyse.figure"):
+                analyse.analyse("final", final)
+            self.assertTrue((root/"final.tex").exists())
