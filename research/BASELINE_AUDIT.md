@@ -12,4 +12,3 @@ Line references use this commit. Workspace archive lacked Git metadata. Its trai
 ## Section 3.4 and Algorithm 2
 
 Compared [arXiv 2412.05466v1](https://arxiv.org/pdf/2412.05466), pp. 11–13, earlier title. Exact SYNARA edition unverified. Lines 1–7 agree with train.UCBLoaderSelector 403–420, ordered initialization then first argmax of S/(N+1e-5) + 2 sqrt(log(t)/(N+1e-5)). Lines 12–22 describe two ranked subsets and random first arm, then one validation update per epoch. Release reads precomputed scores and selects in order. Lines 24–32 start best at zero, reassign only after more than patience misses without explicit reset on switch. Release reselects every epoch and at >=3 resets misses and prints a discarded choice. Thus reproduction targets released code. Confirm exact paper revision, arm count, switch semantics and original splits with supervisor.
-
