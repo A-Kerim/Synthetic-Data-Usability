@@ -1,0 +1,15 @@
+# Released baseline 7ab419aab8cfdd2869e1708c65992fd2e2ea1910
+
+Line references use this commit. Workspace archive lacked Git metadata. Its train.py and dataset.py matched the clone ignoring EOL. Both main heads and the old Synthetic-Data-Usability-2024 URL resolved to this SHA via git ls-remote. README image commit 0584347 is an ancestor predating training files. Consistent with a rename, insufficient to identify the paper run.
+
+## Execution
+
+* A01_Main_allExps.py 9–41,114,139–147 dispatches normal or positional runs. Normal sweeps IDs 0–5 on birds, 20 epochs, mode 5, Ours, fine tuning. train.setup_env 24–115 selects AlexNet, EfficientNet, ViT, Swin, VGG or RegNet, center crop and tensor, batch 8, CUDA if available. models.AlexNet 10–24 uses pretrained torchvision, frozen features, replacement classifier, crop 320 and cross entropy. Car AlexNet uses SGD .01 momentum .9. Plateau scheduler constructed but never stepped. No lockfile or supplied weights.
+* dataset.py 12–16 seeds 42 at import. train_syntheticAst_real 301–380 requires hardcoded Linux ImageFolder roots and trusted score pickle. Random half of real train for validation, other half unused, separate real test. get_top_n_paths_per_class 274–298 ranks descending even for FID (check score orientation). Each arm trains on synthetic only. Per-class quota floor(size/(2 classes arms)), plus eight for birds. Ordered arms are OursComp_1, OursComp_2, OursComp_Avg, Mean, Median, Max, Min, SSIM, PSNR, IS, FID. Subsets may overlap. Two-arm alternative commented out. Some other modes return a single unindexable DataLoader.
+* metrics_calculations/R01_UsabilityScore.py 75–101 drives scoring. utils.py in that directory 231–252 and 319–372 computes DPS-like ratio of same/other class synthetic FID sum to corresponding real sum and FCS-like reciprocal KL of real class and image VGG features. B01_compine_all_metrics.py 83–120 normalizes and combines components. Verify positivity, zero ranges, path keys, class mappings and whether real validation/test contributed to ranking before inference.
+* train.valid_accuracy 149–169 floors percent and leaves eval mode active, so dropout stays off after epoch one. train.train 422–473 deep copies strict best from -1. test.py 23–73,108–126 uses best model argmax and floored percent. No optimizer/RNG resume.
+
+## Section 3.4 and Algorithm 2
+
+Compared [arXiv 2412.05466v1](https://arxiv.org/pdf/2412.05466), pp. 11–13, earlier title. Exact SYNARA edition unverified. Lines 1–7 agree with train.UCBLoaderSelector 403–420, ordered initialization then first argmax of S/(N+1e-5) + 2 sqrt(log(t)/(N+1e-5)). Lines 12–22 describe two ranked subsets and random first arm, then one validation update per epoch. Release reads precomputed scores and selects in order. Lines 24–32 start best at zero, reassign only after more than patience misses without explicit reset on switch. Release reselects every epoch and at >=3 resets misses and prints a discarded choice. Thus reproduction targets released code. Confirm exact paper revision, arm count, switch semantics and original splits with supervisor.
+
